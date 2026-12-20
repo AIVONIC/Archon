@@ -279,7 +279,7 @@ class PostgresQueryBuilder:
             updates = ", ".join(f"{column} = EXCLUDED.{column}" for column in columns)
             sql += f" ON CONFLICT ({on_conflict}) DO UPDATE SET {updates}"
         sql += " RETURNING *"
-        return await self._backend.fetch(sql, params)
+        return await self._backend.fetch_write(self._table, sql, params)
 
     async def _build_update(self) -> QueryResult:
         self._validate(self._table)
@@ -295,7 +295,7 @@ class PostgresQueryBuilder:
 
         where = self._render_where(params, position)
         sql = f"UPDATE {self._table} SET {', '.join(assignments)}{where} RETURNING *"
-        rows = await self._backend.fetch(sql, params)
+        rows = await self._backend.fetch_write(self._table, sql, params)
         return QueryResult(data=rows, count=None)
 
     async def _build_delete(self) -> QueryResult:
@@ -303,7 +303,7 @@ class PostgresQueryBuilder:
         params: list = []
         where = self._render_where(params, 1)
         sql = f"DELETE FROM {self._table}{where} RETURNING *"
-        rows = await self._backend.fetch(sql, params)
+        rows = await self._backend.fetch_write(self._table, sql, params)
         return QueryResult(data=rows, count=None)
 
 

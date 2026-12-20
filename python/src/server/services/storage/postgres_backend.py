@@ -14,6 +14,7 @@ bookkeeping.
 
 import asyncio
 import json
+import random
 import re
 from typing import Any
 
@@ -29,6 +30,23 @@ logger = get_logger(__name__)
 # input. Validate them anyway so a future caller cannot turn a typo into an
 # injection vector.
 _IDENTIFIER = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+
+
+# Tables with a psql_bm25s index. Two writers on such a table can deadlock inside the
+# extension: each holds a relation lock on the index and one of them upgrades it to
+# AccessExclusiveLock during index maintenance (seen 2026-12-19: 139 deadlocks in 24 h
+# during bulk uploads, leaving documents with missing chunks). Writes to these tables are
+# therefore run one at a time: in this process by an asyncio.Lock taken BEFORE a pooled
+# connection is checked out (so waiting writers do not starve readers of the pool), and
+# across processes by a transaction-scoped Postgres advisory lock. The numbers are arbitrary
+# but must stay unique within the database.
+_SERIALIZED_WRITE_TABLES: dict[str, int] = {
+    "archon_crawled_pages": 7301001,
+    "archon_code_examples": 7301002,
+}
+# Belt and braces: if something outside Archon's own writers still deadlocks us, the loser
+# retries instead of dropping its chunks.
+_DEADLOCK_RETRIES = 3
 
 
 def _validate_identifier(name: str, kind: str) -> str:
@@ -80,6 +98,7 @@ class PostgresBackend(DatabaseBackend):
         self._max_size = max_size
         self._pool: asyncpg.Pool | None = None
         self._lock = asyncio.Lock()
+        self._write_locks: dict[str, asyncio.Lock] = {}
         self._column_type_cache: dict[str, dict[str, str]] = {}
         self._primary_key_cache: dict[str, str] = {}
 
@@ -149,6 +168,31 @@ class PostgresBackend(DatabaseBackend):
         async with pool.acquire() as conn:
             rows = await conn.fetch(sql, *params)
         return [dict(row) for row in rows]
+
+    async def fetch_write(self, table: str, sql: str, params: list[Any]) -> list[dict[str, Any]]:
+        """Run a write statement on ``table``; serialised when ``table`` has a BM25 index."""
+        key = _SERIALIZED_WRITE_TABLES.get(table)
+        if key is None:
+            return await self.fetch(sql, params)
+
+        write_lock = self._write_locks.setdefault(table, asyncio.Lock())
+        async with write_lock:
+            pool = await self._get_pool()
+            for attempt in range(_DEADLOCK_RETRIES + 1):
+                try:
+                    async with pool.acquire() as conn:
+                        async with conn.transaction():
+                            await conn.execute("SELECT pg_advisory_xact_lock($1)", key)
+                            rows = await conn.fetch(sql, *params)
+                    return [dict(row) for row in rows]
+                except asyncpg.exceptions.DeadlockDetectedError:
+                    if attempt == _DEADLOCK_RETRIES:
+                        raise
+                    logger.warning(
+                        f"Deadlock writing {table} (attempt {attempt + 1}/{_DEADLOCK_RETRIES + 1}), retrying"
+                    )
+                    await asyncio.sleep(random.uniform(0.2, 0.6) * (attempt + 1))
+        raise AssertionError("unreachable")
 
     async def fetchval(self, sql: str, params: list[Any]) -> Any:
         """Run a query and return the first column of the first row."""

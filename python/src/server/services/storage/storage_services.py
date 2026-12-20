@@ -230,8 +230,25 @@ class DocumentStorageService(BaseStorageService):
                     )
                     span.set_attribute("success", False)
                     span.set_attribute("chunks_stored", chunks_stored)
+                    # A half-stored document answers from half the text and, because each
+                    # upload gets a fresh source_id, is never replaced by the retry. Drop
+                    # this attempt so the user's retry starts clean.
+                    try:
+                        await self.backend.table("archon_sources").delete().eq(
+                            "source_id", source_id
+                        ).execute()
+                        logger.error(f"Removed the incomplete upload {source_id} ({filename})")
+                    except Exception as cleanup_error:  # noqa: BLE001 - never mask the real failure
+                        logger.error(
+                            f"Could not remove the incomplete upload {source_id}: {cleanup_error}"
+                        )
                     return False, {
-                        "error": f"Stored {chunks_stored} of {len(chunks)} chunks for {filename}",
+                        # Shown to the person who uploaded: no jargon, says what to do.
+                        "error": (
+                            f'Something went wrong while saving "{filename}". '
+                            "Please upload the document again."
+                        ),
+                        "detail": f"Stored {chunks_stored} of {len(chunks)} chunks for {filename}",
                         "chunks_stored": chunks_stored,
                         "chunks_total": len(chunks),
                         "source_id": source_id,
