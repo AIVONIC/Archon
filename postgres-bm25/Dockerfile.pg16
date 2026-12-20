@@ -1,0 +1,34 @@
+# pgvector/pgvector:pg16 + psql_bm25s compiled from source
+# Single Postgres image for Archon's hybrid retrieval (BM25 sparse + pgvector dense + RRF fusion).
+
+FROM pgvector/pgvector:pg16 AS build
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends \
+        build-essential \
+        clang \
+        cmake \
+        git \
+        libicu-dev \
+        make \
+        pkg-config \
+        postgresql-server-dev-16 \
+    && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /src
+COPY psql_bm25s/ /src/
+
+RUN make clean PG_CONFIG=/usr/bin/pg_config || true \
+    && make PG_CONFIG=/usr/bin/pg_config \
+    && make install DESTDIR=/tmp/psql_bm25s-stage PG_CONFIG=/usr/bin/pg_config
+
+FROM pgvector/pgvector:pg16
+
+LABEL org.opencontainers.image.title='Archon Postgres (pgvector + psql_bm25s) PG16'
+LABEL org.opencontainers.image.source='https://github.com/AIVONIC/Archon'
+
+COPY --from=build /tmp/psql_bm25s-stage/ /
+
+RUN mkdir -p /docker-entrypoint-initdb.d
+COPY init/010-extensions.sh /docker-entrypoint-initdb.d/010-extensions.sh
+RUN chmod 0755 /docker-entrypoint-initdb.d/010-extensions.sh
