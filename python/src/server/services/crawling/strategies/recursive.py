@@ -12,6 +12,7 @@ from urllib.parse import urldefrag
 from crawl4ai import CacheMode, CrawlerRunConfig, MemoryAdaptiveDispatcher
 
 from ....config.logfire_config import get_logger
+from ....utils.url_guard import filter_public_urls, redirected_to_unsafe
 from ...credential_service import credential_service
 from ..helpers.url_handler import URLHandler
 
@@ -229,6 +230,12 @@ class RecursiveCrawlStrategy:
                     transformed_batch_urls.append(transformed)
                     url_mapping[transformed] = url
 
+                transformed_batch_urls, refused_urls = await filter_public_urls(transformed_batch_urls)
+                if refused_urls:
+                    logger.warning(f"Skipped {len(refused_urls)} non-public URLs in recursive crawl: {refused_urls[:5]}")
+                if not transformed_batch_urls:
+                    continue
+
                 # Calculate overall progress based on URLs actually being crawled at this depth
                 # Use a more accurate progress calculation that accounts for depth
                 urls_at_this_depth = len(urls_to_crawl)
@@ -276,7 +283,9 @@ class RecursiveCrawlStrategy:
                     visited.add(norm_url)
                     total_processed += 1
 
-                    if result.success and result.markdown and result.markdown.fit_markdown:
+                    if redirected_to_unsafe(result):
+                        logger.warning(f"Discarded {result.url}: it redirected to a non-public address")
+                    elif result.success and result.markdown and result.markdown.fit_markdown:
                         # Extract title from HTML <title> tag
                         title = "Untitled"
                         if result.html:

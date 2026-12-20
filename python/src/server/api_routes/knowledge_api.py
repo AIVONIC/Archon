@@ -33,6 +33,7 @@ from ..services.knowledge import DatabaseMetricsService, KnowledgeItemService, K
 from ..services.search.rag_service import RAGService
 from ..services.storage import DocumentStorageService, get_database_backend
 from ..utils.document_processing import extract_text_from_document
+from ..utils.url_guard import UnsafeUrlError, acheck_public_url
 
 # Get logger for this module
 logger = get_logger(__name__)
@@ -651,6 +652,10 @@ async def refresh_knowledge_item(source_id: str):
             raise HTTPException(
                 status_code=400, detail={"error": "Knowledge item does not have a URL to refresh"}
             )
+        try:
+            await acheck_public_url(url)
+        except UnsafeUrlError as e:
+            raise HTTPException(status_code=422, detail={"error": str(e)}) from e
         knowledge_type = metadata.get("knowledge_type", "technical")
         tags = metadata.get("tags", [])
         max_depth = metadata.get("max_depth", 2)
@@ -746,6 +751,11 @@ async def crawl_knowledge_item(request: KnowledgeItemRequest):
     # Basic URL validation
     if not request.url.startswith(("http://", "https://")):
         raise HTTPException(status_code=422, detail="URL must start with http:// or https://")
+
+    try:
+        await acheck_public_url(request.url)
+    except UnsafeUrlError as e:
+        raise HTTPException(status_code=422, detail=str(e)) from e
 
     # Validate API key before starting expensive operation
     logger.info("🔍 About to validate API key...")

@@ -10,6 +10,7 @@ from xml.etree import ElementTree
 import requests
 
 from ....config.logfire_config import get_logger
+from ....utils.url_guard import guarded_get
 
 logger = get_logger(__name__)
 
@@ -40,7 +41,7 @@ class SitemapCrawlStrategy:
                     raise  # Re-raise to let the caller handle progress reporting
 
             logger.info(f"Parsing sitemap: {sitemap_url}")
-            resp = requests.get(sitemap_url, timeout=30)
+            resp = guarded_get(sitemap_url, timeout=30)
 
             if resp.status_code != 200:
                 logger.error(f"Failed to fetch sitemap: HTTP {resp.status_code}")

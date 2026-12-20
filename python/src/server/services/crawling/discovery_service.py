@@ -5,7 +5,6 @@ Handles automatic discovery and parsing of llms.txt, sitemap.xml, and related fi
 to enhance crawling capabilities with priority-based discovery methods.
 """
 
-import ipaddress
 import socket
 from html.parser import HTMLParser
 from urllib.parse import urljoin, urlparse
@@ -13,6 +12,7 @@ from urllib.parse import urljoin, urlparse
 import requests
 
 from ...config.logfire_config import get_logger
+from ...utils.url_guard import guarded_get, is_public_ip
 
 logger = get_logger(__name__)
 
@@ -206,59 +206,11 @@ class DiscoveryService:
         return subdirs
 
     def _is_safe_ip(self, ip_str: str) -> bool:
-        """
-        Check if an IP address is safe (not private, loopback, link-local, or cloud metadata).
-
-        Args:
-            ip_str: IP address string to check
-
-        Returns:
-            True if IP is safe for outbound requests, False otherwise
-        """
-        try:
-            ip = ipaddress.ip_address(ip_str)
-
-            # Block private networks
-            if ip.is_private:
-                logger.warning(f"Blocked private IP address: {ip_str}")
-                return False
-
-            # Block loopback (127.0.0.0/8, ::1)
-            if ip.is_loopback:
-                logger.warning(f"Blocked loopback IP address: {ip_str}")
-                return False
-
-            # Block link-local (169.254.0.0/16, fe80::/10)
-            if ip.is_link_local:
-                logger.warning(f"Blocked link-local IP address: {ip_str}")
-                return False
-
-            # Block multicast
-            if ip.is_multicast:
-                logger.warning(f"Blocked multicast IP address: {ip_str}")
-                return False
-
-            # Block reserved ranges
-            if ip.is_reserved:
-                logger.warning(f"Blocked reserved IP address: {ip_str}")
-                return False
-
-            # Additional explicit checks for cloud metadata services
-            # AWS metadata service
-            if str(ip) == "169.254.169.254":
-                logger.warning(f"Blocked AWS metadata service IP: {ip_str}")
-                return False
-
-            # GCP metadata service
-            if str(ip) == "169.254.169.254":
-                logger.warning(f"Blocked GCP metadata service IP: {ip_str}")
-                return False
-
+        """True only for a globally routable address (see utils.url_guard)."""
+        if is_public_ip(ip_str):
             return True
-
-        except ValueError:
-            logger.warning(f"Invalid IP address format: {ip_str}")
-            return False
+        logger.warning(f"Blocked non-public IP address: {ip_str}")
+        return False
 
     def _resolve_and_validate_hostname(self, hostname: str) -> bool:
         """
@@ -400,7 +352,7 @@ class DiscoveryService:
                 'User-Agent': 'Archon-Discovery/1.0 (SSRF-Protected)'
             }
 
-            resp = requests.get(robots_url, timeout=30, stream=True, verify=True, headers=headers)
+            resp = guarded_get(robots_url, timeout=30, stream=True, verify=True, headers=headers)
 
             try:
                 if resp.status_code != 200:
@@ -464,7 +416,7 @@ class DiscoveryService:
                 'User-Agent': 'Archon-Discovery/1.0 (SSRF-Protected)'
             }
 
-            resp = requests.get(base_url, timeout=30, stream=True, verify=True, headers=headers)
+            resp = guarded_get(base_url, timeout=30, stream=True, verify=True, headers=headers)
 
             try:
                 if resp.status_code != 200:

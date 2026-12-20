@@ -11,6 +11,7 @@ from typing import Any
 from crawl4ai import CacheMode, CrawlerRunConfig
 
 from ....config.logfire_config import get_logger
+from ....utils.url_guard import UnsafeUrlError, acheck_public_url, redirected_to_unsafe
 
 logger = get_logger(__name__)
 
@@ -76,6 +77,12 @@ class SinglePageCrawlStrategy:
         # Transform GitHub URLs to raw content URLs if applicable
         original_url = url
         url = transform_url_func(url)
+
+        try:
+            await acheck_public_url(url)
+        except UnsafeUrlError as e:
+            logger.warning(f"Refused to crawl {url}: {e}")
+            return {"success": False, "error": str(e)}
 
         last_error = None
 
@@ -145,6 +152,10 @@ class SinglePageCrawlStrategy:
                     if attempt < retry_count - 1:
                         await asyncio.sleep(2 ** attempt)
                     continue
+
+                if redirected_to_unsafe(result):
+                    logger.warning(f"Discarded {url}: it redirected to a non-public address")
+                    return {"success": False, "error": f"{url} redirected to an address that is not a public website"}
 
                 if not result.success:
                     last_error = f"Failed to crawl {url}: {result.error_message}"
@@ -270,6 +281,7 @@ class SinglePageCrawlStrategy:
             # Transform GitHub URLs to raw content URLs if applicable
             original_url = url
             url = transform_url_func(url)
+            await acheck_public_url(url)
             logger.info(f"Crawling markdown file: {url}")
 
             # Define local report_progress helper like in other methods
@@ -293,6 +305,9 @@ class SinglePageCrawlStrategy:
             )
 
             result = await self.crawler.arun(url=url, config=crawl_config)
+            if redirected_to_unsafe(result):
+                logger.warning(f"Discarded {url}: it redirected to a non-public address")
+                return []
             if result.success and result.markdown:
                 logger.info(f"Successfully crawled markdown file: {url}")
 

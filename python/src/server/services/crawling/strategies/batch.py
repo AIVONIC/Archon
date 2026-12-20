@@ -11,6 +11,7 @@ from typing import Any
 from crawl4ai import CacheMode, CrawlerRunConfig, MemoryAdaptiveDispatcher
 
 from ....config.logfire_config import get_logger
+from ....utils.url_guard import filter_public_urls, redirected_to_unsafe
 from ...credential_service import credential_service
 
 logger = get_logger(__name__)
@@ -172,6 +173,11 @@ class BatchCrawlStrategy:
             transformed_urls.append(transformed)
             url_mapping[transformed] = url
 
+        transformed_urls, refused_urls = await filter_public_urls(transformed_urls)
+        if refused_urls:
+            logger.warning(f"Skipped {len(refused_urls)} non-public URLs in batch: {refused_urls[:5]}")
+        total_urls = len(transformed_urls)
+
         for i in range(0, total_urls, batch_size):
             # Check for cancellation before processing each batch
             if cancellation_check:
@@ -233,7 +239,9 @@ class BatchCrawlStrategy:
                         raise
 
                 processed += 1
-                if result.success and result.markdown and result.markdown.fit_markdown:
+                if redirected_to_unsafe(result):
+                    logger.warning(f"Discarded {result.url}: it redirected to a non-public address")
+                elif result.success and result.markdown and result.markdown.fit_markdown:
                     # Map back to original URL
                     original_url = url_mapping.get(result.url, result.url)
 
